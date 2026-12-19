@@ -21,7 +21,7 @@ afterEach(function () {
 it('updates apt packages without prompts and keeps changed configuration files', function () {
     expect(UpdatePackage::commands('apt'))->toBe([
         'env DEBIAN_FRONTEND=noninteractive apt-get update -qq',
-        'env DEBIAN_FRONTEND=noninteractive apt-get -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold upgrade',
+        'env DEBIAN_FRONTEND=noninteractive apt-get -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold --with-new-pkgs upgrade',
     ])->and(UpdatePackage::commands('apt', "'openssl'"))->toBe([
         'env DEBIAN_FRONTEND=noninteractive apt-get update -qq',
         "env DEBIAN_FRONTEND=noninteractive apt-get -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold install --only-upgrade 'openssl'",
