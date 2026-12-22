@@ -1361,3 +1361,57 @@ function createScheduledApplicationTask(Application $application, array $overrid
 
     return $task->fresh();
 }
+
+it('skips a queued task occurrence after the task is disabled', function () {
+    $application = createScheduledTaskApplication();
+    $task = createScheduledApplicationTask($application, ['enabled' => false]);
+    $occurrence = ScheduledJobDelivery::create([
+        'schedule_key' => "scheduled-task:{$task->id}",
+        'scheduled_for' => now(),
+        'job_type' => 'scheduled-task',
+        'resource_id' => $task->id,
+        'status' => 'enqueued',
+    ]);
+
+    (new ScheduledTaskJob($task, $occurrence->uuid))->handle();
+
+    $execution = ScheduledTaskExecution::query()->where('scheduled_task_id', $task->id)->first();
+    expect($execution?->status)->toBe('skipped')
+        ->and($execution?->message)->toBe('Skipped: the scheduled task is disabled.')
+        ->and($occurrence->fresh())->toBeNull();
+});
+
+it('skips a queued database backup occurrence after the backup is disabled', function () {
+    $database = createScheduledBackupDatabase();
+    $backup = createScheduledDatabaseBackup($database, ['frequency' => 'daily', 'enabled' => false]);
+    $occurrence = ScheduledJobDelivery::create([
+        'schedule_key' => "scheduled-backup:{$backup->id}",
+        'scheduled_for' => now(),
+        'job_type' => 'database-backup',
+        'resource_id' => $backup->id,
+        'status' => 'enqueued',
+    ]);
+
+    (new DatabaseBackupJob($backup, $occurrence->uuid))->handle();
+
+    expect(ScheduledDatabaseBackupExecution::query()->where('scheduled_database_backup_id', $backup->id)->exists())->toBeFalse()
+        ->and($occurrence->fresh())->toBeNull();
+});
+
+it('marks a stale occurrence skipped when its schedule was disabled', function () {
+    $database = createScheduledBackupDatabase();
+    $backup = createScheduledDatabaseBackup($database, ['frequency' => 'daily', 'enabled' => false]);
+    $occurrence = ScheduledJobDelivery::create([
+        'schedule_key' => "scheduled-backup:{$backup->id}",
+        'scheduled_for' => now()->subHour(),
+        'job_type' => 'database-backup',
+        'resource_id' => $backup->id,
+        'status' => 'enqueued',
+    ]);
+    $occurrence->timestamps = false;
+    $occurrence->forceFill(['created_at' => now()->subHour(), 'enqueued_at' => now()->subHour()])->save();
+
+    app(ScheduledJobDeliveryService::class)->recoverStaleEnqueued();
+
+    expect($occurrence->fresh()->status)->toBe('skipped');
+});

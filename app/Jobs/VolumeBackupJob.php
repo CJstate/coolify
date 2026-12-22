@@ -87,6 +87,19 @@ class VolumeBackupJob implements ShouldBeEncrypted, ShouldQueue
         }
 
         $failed = false;
+
+        // A manual run has no occurrenceUuid and may run while disabled, but a queued
+        // occurrence must not run after the user turned its schedule off.
+        if ($this->occurrenceUuid && ! $this->backup->enabled) {
+            Log::channel('scheduled')->warning('Volume backup skipped because its schedule is disabled', [
+                'backup_id' => $this->backup->id,
+                'occurrence_uuid' => $this->occurrenceUuid,
+            ]);
+            app(ScheduledJobDeliveryService::class)->complete($this->occurrenceUuid, $this->job?->uuid() ?? $this->occurrenceUuid);
+
+            return;
+        }
+
         $this->backup->loadMissing(['backupable.resource', 'team', 's3']);
         $server = $this->backup->server();
         $target = $this->backup->backupable;

@@ -314,6 +314,24 @@ class ScheduledJobDeliveryService
     {
         $staleBefore = now()->subMinutes(self::ENQUEUED_STALE_AFTER_MINUTES);
 
+        if ($this->occurrenceTargetDisabled($occurrence)) {
+            $skipped = ScheduledJobDelivery::query()
+                ->whereKey($occurrence->id)
+                ->where('status', $occurrence->status)
+                ->when(
+                    $occurrence->status === 'enqueued',
+                    fn ($query) => $query->where('enqueued_at', '<', $staleBefore),
+                    fn ($query) => $query->where('created_at', '<', $staleBefore),
+                )
+                ->update(['status' => 'skipped', 'updated_at' => now()]) === 1;
+
+            if ($skipped) {
+                $this->logOccurrence($occurrence->uuid, 'Scheduled occurrence skipped: its schedule is disabled', 'warning', ['previous_status' => $occurrence->status]);
+            }
+
+            return;
+        }
+
         // complete() deletes the row of a finished occurrence, so the schedule state also counts.
         $hasNewerOccurrence = ScheduledJobState::query()
             ->where('schedule_key', $occurrence->schedule_key)
@@ -355,6 +373,20 @@ class ScheduledJobDeliveryService
         $occurrence->status = 'pending';
         $this->logOccurrence($occurrence->uuid, 'Scheduled occurrence publishing again: its queued job was not started', 'warning');
         $this->publish($occurrence);
+    }
+
+    /**
+     * A queued occurrence whose schedule or task was disabled (or removed) must not be
+     * re-published or reported as a missed failure.
+     */
+    private function occurrenceTargetDisabled(ScheduledJobDelivery $occurrence): bool
+    {
+        return match ($occurrence->job_type) {
+            'scheduled-task' => ScheduledTask::query()->whereKey($occurrence->resource_id)->where('enabled', false)->exists(),
+            'database-backup' => ScheduledDatabaseBackup::query()->whereKey($occurrence->resource_id)->where('enabled', false)->exists(),
+            'volume-backup' => ScheduledVolumeBackup::query()->whereKey($occurrence->resource_id)->where('enabled', false)->exists(),
+            default => false,
+        };
     }
 
     /**

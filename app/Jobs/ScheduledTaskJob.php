@@ -147,6 +147,24 @@ class ScheduledTaskJob implements ShouldBeEncrypted, ShouldQueue
         $failed = false;
 
         try {
+            // A manual run has no occurrenceUuid and may run while disabled, but a queued
+            // occurrence must not run after the user turned its schedule off.
+            if ($this->occurrenceUuid && ! $this->task->enabled) {
+                $finishedAt = Carbon::now();
+                ScheduledTaskExecution::forceCreate([
+                    'uuid' => $this->executionUuid,
+                    'scheduled_task_id' => $this->task->id,
+                    'started_at' => $startTime,
+                    'finished_at' => $finishedAt->toImmutable(),
+                    'duration' => 0,
+                    'status' => 'skipped',
+                    'message' => 'Skipped: the scheduled task is disabled.',
+                    'retry_count' => $this->attempts() - 1,
+                ]);
+
+                return;
+            }
+
             $this->initializeExecutionContext();
 
             // A retried job reuses the queued payload and its execution uuid.

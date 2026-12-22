@@ -140,6 +140,14 @@ class DatabaseBackupJob implements ShouldBeEncrypted, ShouldQueue
         $this->deadline = Carbon::now()->getTimestamp() + (int) ($this->backup->timeout ?? 3600);
 
         try {
+            // A manual run has no occurrenceUuid and may run while disabled, but a queued
+            // occurrence must not run after the user turned its schedule off.
+            if ($this->occurrenceUuid && ! $this->backup->enabled) {
+                $this->logSkippedRun('backup_disabled');
+
+                return;
+            }
+
             $databasesToBackup = null;
 
             $this->team = Team::find($this->backup->team_id);
